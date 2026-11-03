@@ -9,11 +9,11 @@ PI_NOTES_STABLE_SECONDS=10
 RELEASE_DIFF_MAX_CHARS=200000
 
 # Models for release notes. When pi is installed the notes always run through
-# pi and --ai selects the model: codex/auto -> PI_CODEX_MODEL, claude ->
-# CLAUDE_MODEL. The claude CLI fallback uses CLAUDE_MODEL too; the codex CLI
+# pi and --ai selects the model: claude/auto -> CLAUDE_MODEL, codex ->
+# PI_CODEX_MODEL. The claude CLI fallback uses CLAUDE_MODEL too; the codex CLI
 # fallback keeps its own configured default model.
 PI_CODEX_MODEL="gpt-5.6-sol"
-CLAUDE_MODEL="claude-opus-4-7"
+CLAUDE_MODEL="claude-opus-5-5"
 
 usage() {
   local exit_code="${1:-1}"
@@ -24,8 +24,8 @@ Options:
   --ai <auto|codex|claude>  Select the CLI used for release notes (default: auto)
   Codex uses the executable from PATH and its normal user/project configuration.
   When pi is installed, notes always run through pi and --ai selects the model
-  instead of the harness: codex/auto use gpt-5.6-sol, claude uses
-  claude-opus-4-7.
+  instead of the harness: claude/auto use claude-opus-5-5, codex uses
+  gpt-5.6-sol.
 
 Commands without .release-me.json:
   bump [--dry-run] <major|minor|patch>
@@ -50,8 +50,8 @@ Release confirmation prompts accept Y (accept), n (decline), or an override
 bump level: major, minor, or patch.
 
 Examples:
-  ./release.sh --ai auto bump patch   # Prefer Codex, fall back to Claude
-  ./release.sh --ai claude bump patch # Force the Claude model for notes
+  ./release.sh --ai auto bump patch   # Prefer Claude, fall back to Codex
+  ./release.sh --ai codex bump patch  # Force the Codex model for notes
   ./release.sh bump patch             # v0.2.1 -> v0.2.2
   ./release.sh bump --dry-run patch   # Generate notes without creating a tag
   ./release.sh bump --version v1.2.3  # Use an explicit tag
@@ -736,20 +736,20 @@ resolve_ai_cli() {
   esac
 
   if command -v pi > /dev/null 2>&1; then
-    if [[ "$preference" == "claude" ]]; then
-      echo "pi:${CLAUDE_MODEL}"
-    else
+    if [[ "$preference" == "codex" ]]; then
       echo "pi:${PI_CODEX_MODEL}"
+    else
+      echo "pi:${CLAUDE_MODEL}"
     fi
     return 0
   fi
 
   case "$preference" in
     auto)
-      if command -v codex > /dev/null 2>&1; then
-        echo "codex"
-      elif command -v claude > /dev/null 2>&1; then
+      if command -v claude > /dev/null 2>&1; then
         echo "claude"
+      elif command -v codex > /dev/null 2>&1; then
+        echo "codex"
       else
         echo "None of pi, codex, or claude is installed. Install one of them or use --ai to choose an available CLI." >&2
         return 1

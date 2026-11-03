@@ -27,8 +27,9 @@ Several hooks auto-fix files (shfmt, markdownlint --fix, typos
 - Non-dry-run `bump` creates and PUSHES an annotated tag; `retag` deletes
   the GitHub Release and remote tag before recreating them (needs
   authenticated `gh`). Treat both as production actions.
-- `--ai auto` prefers `codex` (`codex exec --ephemeral`), falls back to
-  `claude`. Requirements: git, an `origin` remote, one of codex/claude.
+- `--ai auto` prefers `claude` (`claude-opus-5-5`, via `pi` when installed),
+  falls back to `codex`. Requirements: git, an `origin` remote, one of
+  pi/claude/codex.
 - Version tags are strictly `vMAJOR.MINOR.PATCH`; tagless repos start at
   `v0.0.0`.
 - Consumer release workflows must re-fetch the annotated tag after

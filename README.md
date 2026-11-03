@@ -157,7 +157,9 @@ instead of the release notes.
 
 AI backend selection:
 
-- `--ai auto` prefers `codex` and falls back to `claude`.
+- `--ai auto` prefers `claude` and falls back to `codex`. When `pi` is
+  installed, notes always run through `pi`: `auto`/`claude` use
+  `claude-opus-5-5`, `codex` uses `gpt-5.6-sol`.
 - `--ai codex` forces Codex.
 - `--ai claude` forces Claude.
 - Codex runs from `PATH` and uses its normal user and consuming-project
