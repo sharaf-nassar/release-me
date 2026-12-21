@@ -710,6 +710,27 @@ create_release_tag() {
   git tag -a --cleanup=verbatim "$tag" -m "$notes"
 }
 
+# Tag HEAD and push the tag. A tag pushed alone releases a commit the remote
+# branch may not have yet, so an unpushed branch goes up in the same push.
+publish_release_tag() {
+  local new_tag="$1" notes="$2"
+  local branch
+  local -a refs=("refs/tags/$new_tag")
+
+  if branch=$(git symbolic-ref --quiet --short HEAD) &&
+    ! git merge-base --is-ancestor HEAD "refs/remotes/origin/$branch" 2> /dev/null; then
+    echo "HEAD is not on origin/${branch}; pushing ${branch} together with ${new_tag}."
+    refs+=("HEAD:refs/heads/$branch")
+  fi
+
+  create_release_tag "$new_tag" "$notes" || return 1
+  if ! git push --atomic origin "${refs[@]}"; then
+    git tag -d "$new_tag" > /dev/null 2>&1 || true
+    return 1
+  fi
+  echo "Pushed ${new_tag} - CI release workflow will start automatically."
+}
+
 extract_release_notes_from_tag() {
   local tag="$1"
   local contents legacy_header
@@ -1065,12 +1086,7 @@ auto_release_one() {
     require_clean_npm_release_state
     publish_npm_release_tag "$new_tag" "$new_version" "$AUTO_BUMP_NOTES" "$original_head"
   else
-    create_release_tag "$new_tag" "$AUTO_BUMP_NOTES"
-    if ! git push origin "${new_tag}"; then
-      git tag -d "$new_tag" > /dev/null 2>&1 || true
-      return 1
-    fi
-    echo "Pushed ${new_tag} - CI release workflow will start automatically."
+    publish_release_tag "$new_tag" "$AUTO_BUMP_NOTES" || return 1
   fi
 
   AUTO_RELEASED=$((AUTO_RELEASED + 1))
@@ -1257,12 +1273,7 @@ cmd_bump() {
     require_clean_npm_release_state
     publish_npm_release_tag "$new_tag" "$new_version" "$notes" "$original_head"
   else
-    create_release_tag "$new_tag" "$notes"
-    if ! git push origin "${new_tag}"; then
-      git tag -d "$new_tag" > /dev/null 2>&1 || true
-      return 1
-    fi
-    echo "Pushed ${new_tag} - CI release workflow will start automatically."
+    publish_release_tag "$new_tag" "$notes"
   fi
 }
 

@@ -24,7 +24,8 @@ Several hooks auto-fix files (shfmt, markdownlint --fix, typos
 - The tool runs from the CONSUMING repo root via a `release.sh` symlink;
   running inside this repo tags this repo. Test behavior changes with
   `./test-dry-run.sh` or `--dry-run`, never a real `bump`.
-- Non-dry-run `bump` creates and PUSHES an annotated tag; `retag` deletes
+- Non-dry-run `bump` creates and PUSHES an annotated tag (plus the current
+  branch when `HEAD` is not on `origin` yet); `retag` deletes
   the GitHub Release and remote tag before recreating them (needs
   authenticated `gh`). Treat both as production actions.
 - `--ai auto` prefers `claude` (`claude-opus-5-5`, via `pi` when installed),

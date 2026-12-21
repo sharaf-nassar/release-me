@@ -109,7 +109,9 @@ versions are immutable; create a patch release instead.
 ## Commands
 
 - `bump <major|minor|patch>` creates the next semver tag, generates release
-  notes, creates an annotated tag, and pushes it to `origin`.
+  notes, creates an annotated tag, and pushes it to `origin`. When `HEAD` is
+  not yet on `origin/<branch>`, the branch is pushed atomically with the tag;
+  if that push is rejected the local tag is removed and nothing is released.
 - `bump --version vX.Y.Z` uses the exact semver tag you provide instead of
   calculating the next version. The override must use the existing tag format
   and cannot be combined with `major`, `minor`, or `patch`.

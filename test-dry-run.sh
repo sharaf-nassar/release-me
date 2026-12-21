@@ -95,7 +95,25 @@ retag_output=$(cd "$consumer" && PATH="$mock_bin:$PATH" \
 [[ ! -e "$GH_CALLED_FILE" ]]
 [[ ! -e "$REMOTE_CALLED_FILE" ]]
 
+# An unpushed HEAD goes up with the tag, and a rejected branch push stops the
+# release without leaving a tag behind.
 branch=$(git -C "$consumer" branch --show-current)
+diverged=$(git -C "$consumer" commit-tree -m "diverged" 'HEAD^{tree}')
+git -C "$consumer" push --quiet origin "+$diverged:refs/heads/$branch"
+if printf '\n' | (cd "$consumer" && PATH="$mock_bin:$PATH" \
+  ./tools/release-me/release.sh --ai codex bump patch > /dev/null 2>&1); then
+  exit 1
+fi
+if git -C "$consumer" rev-parse --verify refs/tags/v1.0.1 > /dev/null 2>&1; then
+  exit 1
+fi
+git -C "$consumer" push --quiet origin "+v1.0.0^{commit}:refs/heads/$branch"
+
+printf '\n' | (cd "$consumer" && PATH="$mock_bin:$PATH" \
+  ./tools/release-me/release.sh --ai codex bump patch > /dev/null)
+[[ "$(git -C "$consumer" rev-parse HEAD)" == "$(git --git-dir="$origin" rev-parse "refs/heads/$branch")" ]]
+[[ "$(git -C "$consumer" rev-parse 'v1.0.1^{commit}')" == "$(git --git-dir="$origin" rev-parse 'v1.0.1^{commit}')" ]]
+
 mkdir -p "$consumer/packages/demo"
 printf '%s\n' '{"name":"demo","version":"1.2.0"}' > "$consumer/packages/demo/package.json"
 printf '%s\n' 'module.exports = "initial";' > "$consumer/packages/demo/index.js"
