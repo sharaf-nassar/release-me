@@ -39,7 +39,18 @@ trap 'rm -rf "$test_root"' EXIT
 consumer="$test_root/consumer"
 origin="$test_root/origin.git"
 mock_bin="$test_root/bin"
-mkdir -p "$consumer/tools" "$mock_bin"
+mkdir -p "$consumer/tools" "$mock_bin" "$test_root/node-bin"
+
+# release.sh prefers pi over the codex CLI this harness mocks, so an installed
+# pi would send the prompts to a real model. Hide it.
+# shortcut: drops every PATH directory that holds pi and relinks node and npm; breaks if pi shares a directory with git or coreutils, mock pi instead then.
+ln -s "$(command -v node)" "$(command -v npm)" "$test_root/node-bin/"
+clean_path="$test_root/node-bin"
+IFS=: read -ra path_dirs <<< "$PATH"
+for path_dir in "${path_dirs[@]}"; do
+  [[ -x "$path_dir/pi" ]] || clean_path+=":$path_dir"
+done
+PATH="$clean_path"
 
 git init --bare --quiet "$origin"
 git -C "$consumer" init --quiet
@@ -175,8 +186,9 @@ printf '\n' | (cd "$consumer" && PATH="$mock_bin:$PATH" \
 node -e "const f='$consumer/packages/demo/package.json',j=require(f);j.version='1.2.2';require('fs').writeFileSync(f,JSON.stringify(j,null,2)+'\n')"
 git -C "$consumer" add packages/demo/package.json
 
+# The recovery notice goes to stderr.
 recover_dry=$(cd "$consumer" && PATH="$mock_bin:$PATH" \
-  ./tools/release-me/release.sh --ai codex bump --dry-run patch demo)
+  ./tools/release-me/release.sh --ai codex bump --dry-run patch demo 2>&1)
 [[ "$recover_dry" == *"recovering the interrupted release from baseline demo-v1.2.1"* ]]
 [[ "$recover_dry" == *"New version:     demo-v1.2.2"* ]]
 [[ "$(node -p "require('$consumer/packages/demo/package.json').version")" == "1.2.2" ]]
