@@ -21,6 +21,15 @@ case "$(basename "$0")" in
     printf '%s\n' "Generated dry-run notes." > "$output_file"
     exit
     ;;
+  pi)
+    cat > /dev/null
+    printf '%s\n' "$@" > "$PI_ARGS_FILE"
+    printf '{"type":"message_end","message":{"role":"assistant","stopReason":"%s",' "$PI_STOP_REASON"
+    printf '%s\n' '"content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"Generated pi notes."}]}}'
+    printf '%s\n' '{"type":"agent_settled","aborted":false}'
+    # An extension that keeps pi alive after the run must not hold up a release.
+    exec sleep 300
+    ;;
   gh)
     : > "$GH_CALLED_FILE"
     exit 99
@@ -39,16 +48,22 @@ trap 'rm -rf "$test_root"' EXIT
 consumer="$test_root/consumer"
 origin="$test_root/origin.git"
 mock_bin="$test_root/bin"
-mkdir -p "$consumer/tools" "$mock_bin" "$test_root/node-bin"
+pi_bin="$test_root/pi-bin"
+mkdir -p "$consumer/tools" "$mock_bin" "$pi_bin"
 
-# release.sh prefers pi over the codex CLI this harness mocks, so an installed
-# pi would send the prompts to a real model. Hide it.
-# shortcut: drops every PATH directory that holds pi and relinks node and npm; breaks if pi shares a directory with git or coreutils, mock pi instead then.
-ln -s "$(command -v node)" "$(command -v npm)" "$test_root/node-bin/"
-clean_path="$test_root/node-bin"
+# release.sh prefers pi over the codex CLI most of this harness mocks, so an
+# installed pi would send the prompts to a real model. Hide it by standing in
+# for every PATH directory that holds pi with links to everything else in it.
+clean_path=""
 IFS=: read -ra path_dirs <<< "$PATH"
 for path_dir in "${path_dirs[@]}"; do
-  [[ -x "$path_dir/pi" ]] || clean_path+=":$path_dir"
+  if [[ -x "$path_dir/pi" ]]; then
+    stand_in=$(mktemp -d "$test_root/path.XXXXXX")
+    ln -s "$(cd "$path_dir" && pwd)"/* "$stand_in/"
+    rm "$stand_in/pi"
+    path_dir="$stand_in"
+  fi
+  clean_path+="${clean_path:+:}$path_dir"
 done
 PATH="$clean_path"
 
@@ -66,6 +81,7 @@ git -C "$consumer" push --quiet origin HEAD:main v1.0.0
 ln -s "$repo_root" "$consumer/tools/release-me"
 ln -s "$repo_root/test-dry-run.sh" "$mock_bin/codex"
 ln -s "$repo_root/test-dry-run.sh" "$mock_bin/gh"
+ln -s "$repo_root/test-dry-run.sh" "$pi_bin/pi"
 ln -s "$repo_root/test-dry-run.sh" "$origin/hooks/pre-receive"
 
 printf '%s\n' "unreleased" >> "$consumer/change.txt"
@@ -76,6 +92,7 @@ export GH_CALLED_FILE="$test_root/gh-called"
 export REMOTE_CALLED_FILE="$test_root/remote-called"
 export CODEX_ARGS_FILE="$test_root/codex-args"
 export CODEX_PROMPT_FILE="$test_root/codex-prompt"
+export PI_ARGS_FILE="$test_root/pi-args"
 tag_before=$(git -C "$consumer" rev-parse refs/tags/v1.0.0)
 
 bump_output=$(cd "$consumer" && PATH="$mock_bin:$PATH" \
@@ -90,6 +107,19 @@ fi
 if git -C "$consumer" rev-parse --verify refs/tags/v1.0.1 > /dev/null 2>&1; then
   exit 1
 fi
+
+# With pi installed the notes come from its event stream, and an answer cut off
+# at the model's output limit stops the release instead of being published.
+pi_output=$(cd "$consumer" && PI_STOP_REASON=stop PATH="$pi_bin:$mock_bin:$PATH" \
+  timeout 60 ./tools/release-me/release.sh --ai codex bump --dry-run patch)
+[[ "$pi_output" == *"Generated pi notes."* ]]
+[[ "$pi_output" != *"hidden"* ]]
+grep -Fx -- "gpt-5.6-sol" "$PI_ARGS_FILE" > /dev/null
+if cut_output=$(cd "$consumer" && PI_STOP_REASON=length PATH="$pi_bin:$mock_bin:$PATH" \
+  timeout 60 ./tools/release-me/release.sh --ai codex bump --dry-run patch 2>&1); then
+  exit 1
+fi
+[[ "$cut_output" == *"pi did not finish its answer: length"* ]]
 
 override_output=$(cd "$consumer" && PATH="$mock_bin:$PATH" \
   ./tools/release-me/release.sh --ai codex bump --dry-run --version v1.2.3)

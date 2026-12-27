@@ -4,8 +4,6 @@ set -euo pipefail
 CODEX_PROGRESS_LINES=20
 CODEX_PROGRESS_SCAN_LINES=200
 CODEX_PROGRESS_INTERVAL_SECONDS=0.1
-PI_NOTES_POLL_INTERVAL_SECONDS=0.2
-PI_NOTES_STABLE_SECONDS=10
 RELEASE_DIFF_MAX_CHARS=200000
 
 # Models for release notes. When pi is installed the notes always run through
@@ -402,43 +400,67 @@ run_codex_with_progress() {
   return "$status"
 }
 
+# Prints the final answer in a stream of pi's JSON events once pi reports that
+# the run has settled. Anything but a complete answer is an error, so notes cut
+# off at the model's output limit are never published.
+read_pi_answer() {
+  node - "$1" << 'NODE'
+const fs = require("node:fs");
+const readline = require("node:readline");
+
+let answer;
+const finish = (aborted) => {
+  const reason = aborted ? "aborted" : (answer?.stopReason ?? "no answer");
+  if (reason !== "stop") {
+    console.error(`pi did not finish its answer: ${answer?.errorMessage || reason}`);
+    process.exit(1);
+  }
+  const text = answer.content.filter((part) => part.type === "text").map((part) => part.text);
+  process.stdout.write(`${text.join("\n")}\n`, () => process.exit(0));
+};
+
+readline
+  .createInterface({ input: fs.createReadStream(process.argv[2]) })
+  .on("line", (line) => {
+    const event = JSON.parse(line);
+    if (event.type === "message_end" && event.message.role === "assistant") {
+      answer = event.message;
+    } else if (event.type === "agent_settled") {
+      finish(event.aborted);
+    }
+  })
+  .on("close", () => finish(false));
+NODE
+}
+
 run_pi_prompt() {
   local model="$1" prompt="$2" output_file="$3"
-  local prompt_file pid status size last_size stable_since now
+  local work_dir pid status=0
 
-  prompt_file=$(mktemp)
-  printf '%s\n' "$prompt" > "$prompt_file"
+  work_dir=$(mktemp -d)
+  printf '%s\n' "$prompt" > "$work_dir/prompt"
+  mkfifo "$work_dir/events"
 
-  pi --print --no-session --model "$model" < "$prompt_file" > "$output_file" 2> /dev/null &
+  pi --mode json --no-session --model "$model" \
+    < "$work_dir/prompt" > "$work_dir/events" 2> "$work_dir/errors" &
   pid=$!
 
-  trap 'kill "$pid" 2>/dev/null || true; rm -f "$prompt_file"; exit 130' INT TERM
+  trap 'kill "$pid" 2>/dev/null || true; rm -rf "$work_dir"; exit 130' INT TERM
 
-  # ponytail: some extension setups keep pi alive after the -p response is
-  # written; accept output that stayed non-empty and stable for a few seconds.
-  last_size=0
-  stable_since=$(date +%s)
-  status=0
-  while kill -0 "$pid" 2> /dev/null; do
-    sleep "$PI_NOTES_POLL_INTERVAL_SECONDS"
-    size=$(wc -c < "$output_file" 2> /dev/null || echo 0)
-    now=$(date +%s)
-    if ((size != last_size)); then
-      last_size=$size
-      stable_since=$now
-    elif ((size > 0 && now - stable_since >= PI_NOTES_STABLE_SECONDS)); then
-      kill "$pid" 2> /dev/null || true
-      break
-    fi
-  done
-
-  wait "$pid" 2> /dev/null || status=$?
-  if ((last_size > 0)); then
-    status=0
+  read_pi_answer "$work_dir/events" > "$output_file" || status=$?
+  if ((status != 0)); then
+    cat "$work_dir/errors" >&2
   fi
 
+  # Extensions can keep pi alive after the run settled, and pi only gives up on
+  # a stuck shutdown at the second signal.
+  while kill "$pid" 2> /dev/null; do
+    sleep 0.2
+  done
+  wait "$pid" 2> /dev/null || true
+
   trap - INT TERM
-  rm -f "$prompt_file"
+  rm -rf "$work_dir"
   return "$status"
 }
 
@@ -756,7 +778,8 @@ resolve_ai_cli() {
       ;;
   esac
 
-  if command -v pi > /dev/null 2>&1; then
+  # Node.js reads the event stream pi answers with.
+  if command -v pi > /dev/null 2>&1 && command -v node > /dev/null 2>&1; then
     if [[ "$preference" == "codex" ]]; then
       echo "pi:${PI_CODEX_MODEL}"
     else

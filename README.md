@@ -170,7 +170,8 @@ AI backend selection:
 ## Requirements
 
 - `git`
-- Node.js and npm only for repositories with `.release-me.json`
+- Node.js and npm for repositories with `.release-me.json`, and Node.js for
+  notes through `pi`, which is passed over without it
 - `pre-commit` for local development
 - An `origin` remote on the consuming repository
 - At least one of:
